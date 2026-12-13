@@ -1,0 +1,21 @@
+{
+  "name": "lecture-catchup",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env server/index.js",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "test": "node --test",
+    "test:browser": "node support/check-pdf-browser.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "onnxruntime-web": "1.23.2",
+    "pdfjs-dist": "6.5.438",
+    "unpdf": "^2.2.3"
+  }
+}

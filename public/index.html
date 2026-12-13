@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f3f9">
+  <meta name="description" content="놓친 강의를 원문 근거로 따라잡고, 새 사례로 이해를 확인하는 학습 노트예요.">
+  <meta property="og:title" content="결석 수업 따라잡기">
+  <meta property="og:description" content="놓친 강의를 원문 근거로 따라잡고, 새 사례로 이해를 확인하는 학습 노트예요.">
+  <title>결석 수업 따라잡기</title>
+  <link rel="icon" href="/notebook.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css?v=pdf-ranges-1">
+  <script type="module" src="/app.js?v=pdf-ranges-1"></script>
+</head>
+<body>
+  <a class="skip" href="#lesson">학습 내용으로 건너뛰기</a>
+  <header class="top"><div class="frame top-inner">
+    <div class="brand"><img src="/notebook.svg" width="40" height="40" alt=""><div><strong>따라잡기 노트</strong><span>부천대 AI 에이전트 챌린지</span></div></div>
+    <span id="connection" class="connection" role="status">연결 확인 중…</span>
+  </div></header>
+  <main class="frame" id="lesson">
+    <header class="intro"><p class="eyebrow">학습지원 3번 <span aria-hidden="true"></span> AI 튜터</p>
+      <h1>결석 수업 따라잡기</h1>
+      <p>놓친 강의를 핵심부터 읽고, 내 말로 답해 봐요.<br class="wide"> 새 사례로 다시 풀어 보면 어떤 부분을 더 복습할지 알 수 있어요.</p>
+    </header>
+    <div class="workspace">
+      <aside class="rail" aria-label="학습 단계">
+        <h2>학습 순서</h2>
+        <ol id="progress">
+          <li aria-current="step"><span>1</span><div><strong>준비</strong><small>목표와 계획</small></div></li>
+          <li><span>2</span><div><strong>핵심 설명</strong><small>원문 근거와 듣기</small></div></li>
+          <li><span>3</span><div><strong>첫 답변</strong><small>답과 이유 쓰기</small></div></li>
+          <li><span>4</span><div><strong>재확인</strong><small>피드백과 새 사례</small></div></li>
+          <li><span>5</span><div><strong>결과</strong><small>두 답변 비교</small></div></li>
+        </ol>
+      </aside>
+      <div>
+        <div class="notice" id="notice" hidden><strong>팩트챗 연결이 필요해요</strong><p>PDF를 미리 올릴 수 있지만 연결 전에는 학습을 시작할 수 없어요.</p><button id="check" type="button" class="quiet">연결 상태 다시 확인</button></div>
+        <article id="stage" class="sheet" aria-labelledby="stage-title">
+          <p class="eyebrow">01 / 05</p><h2 id="stage-title" tabindex="-1">수업 따라잡기 시작</h2>
+          <p>놓친 주차의 강의 PDF를 올리거나 스튜디오 예시 자료를 골라요.</p>
+          <div class="lesson-ticket pdf-picker">
+            <label for="pdf-file"><strong>강의 PDF 올리기</strong></label>
+            <small id="pdf-limits">텍스트 PDF 한 개 · 최대 50MB, 100쪽, 추출 글자 200,000자</small>
+            <div class="pdf-select">
+              <input id="pdf-file" name="lecture-pdf" type="file" accept=".pdf,application/pdf" aria-describedby="pdf-limits pdf-privacy">
+              <span aria-hidden="true">PDF 파일 선택</span>
+            </div>
+            <small id="pdf-privacy">다른 파일을 고르면 교체돼요. 학습을 시작하면 선택한 구간의 텍스트만 팩트챗 튜터에 전달돼요.</small>
+            <p id="pdf-status" class="pdf-status" role="status"></p>
+            <div id="pdf-ranges"></div>
+            <progress id="pdf-progress" aria-label="PDF 업로드 진행률" hidden></progress>
+            <button id="pdf-clear" class="quiet" type="button" hidden>선택 취소</button>
+          </div>
+          <div class="actions start-actions">
+            <button id="start" class="primary" type="button" disabled>올린 PDF로 학습 시작</button>
+            <button id="start-sample" class="secondary" type="button" disabled>예시 자료로 시작</button>
+          </div>
+        </article>
+        <p id="feedback" class="feedback" role="status"></p>
+        <p class="fine">AI가 답해요. 중요한 설명은 강의자료 원문에서 다시 확인해 주세요.</p>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
