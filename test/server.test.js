@@ -331,10 +331,13 @@ test('selected final range and original evidence are isolated from the next rang
   assert.deepEqual(other.body.data.explanation.map(e => e.page), [null, 99]);
   const docs = calls.map(({ payload }) => payload.messages.filter(m => m.content.includes('업로드 PDF 자료 데이터(JSON):\n'))
     .map(m => JSON.parse(m.content.split('업로드 PDF 자료 데이터(JSON):\n')[1])));
-  assert.deepEqual(docs.map(x => x.length), [1, 1, 1, 1]);
+  assert.deepEqual(docs.map(x => x.length), [1, 1, 1, 1, 0]);
   assert.ok(docs.slice(0, 3).every(([doc]) => doc.pages.length === 1 && doc.pages[0].page === 100));
   assert.equal(calls.at(-1).payload.messages.length, 1);
-  assert.equal(docs.at(-1)[0].pages.length, 99);
+  assert.equal(docs.at(-2)[0].pages.length, 99);
+  const review = JSON.parse(calls.at(-1).payload.messages[0].content.split('\n').at(-1));
+  assert.ok(review.pages.every(item => item.page < 99));
+  assert.equal(review.pages.length, 98);
 });
 
 test('upload sessions keep page order and isolation, verify quotes and preserve explicit sample flow', async t => {
@@ -379,8 +382,10 @@ test('upload sessions keep page order and isolation, verify quotes and preserve 
   const sampleResult = await send(base, sample);
   assert.equal(sampleResult.status, 200);
   assert.equal(sampleResult.body.data.explanation[0].page, null);
-  assert.match(calls[3].payload.messages[0].content, /스튜디오에 등록된 예시 강의 PDF/);
-  assert.doesNotMatch(calls[3].payload.messages[0].content, /업로드 PDF 자료 데이터\(JSON\)/);
+  assert.match(calls[3].payload.messages[0].content, /^강의 누락 검토/);
+  assert.doesNotMatch(calls[3].payload.messages[0].content, /Intro Astronomy/);
+  assert.match(calls[4].payload.messages[0].content, /스튜디오에 등록된 예시 강의 PDF/);
+  assert.doesNotMatch(calls[4].payload.messages[0].content, /업로드 PDF 자료 데이터\(JSON\)/);
 });
 
 test('discarded or expired uploads ask for a new PDF and never fall back to sample', async t => {
@@ -396,4 +401,169 @@ test('discarded or expired uploads ask for a new PDF and never fall back to samp
     assert.equal((await send(base, ids('answer', { sessionId: s.sessionId, source: 'upload', answer: '답', reason: '이유' }))).body.code, 'pdf_expired');
   }
   assert.equal(calls.length, 0);
+});
+
+test('a slow response can be polled without creating a second upstream request', async t => {
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  const { base, calls } = await setup(t, async () => {
+    await hold;
+    return { body: envelope(lesson) };
+  }, 5000);
+  const data = ids('start');
+  const poll = requestId => fetch(base + '/api/tutor/result', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: data.sessionId, requestId }),
+  });
+  try {
+    const reply = await fetch(base + '/api/tutor', { method: 'POST',
+      headers: { 'content-type': 'application/json', Prefer: 'respond-async' }, body: JSON.stringify(data) });
+    assert.equal(reply.status, 202);
+    assert.equal((await poll(data.requestId)).status, 202);
+    assert.equal((await poll(randomUUID())).status, 404);
+  } finally { release(); }
+  let result;
+  for (let i = 0; i < 20; i++) {
+    result = await poll(data.requestId);
+    if (result.status === 200) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).data.question, lesson.question);
+  assert.equal(calls.length, 1);
+});
+
+test('audit reads only uncited text, accepts exact sources once and survives replay', async t => {
+  const { base, calls } = await setup(t, n => ({ body: envelope(n === 1
+    ? { ...lesson, explanation: [{ ...evidence('달의 위상', 1, phases), kind: '풀이 예제' }] }
+    : { additions: [evidence('일식 조건', 3, eclipse), evidence('중복', 1, phases), evidence('거짓', 3, '근거가 없는 문구')] }) }));
+  const start = ids('start', { source: 'upload', difficulty: 'advanced' });
+  start.materialId = (await upload(base, start.sessionId, 'lecture.pdf', astronomyPdf())).body.materialId;
+  const result = await send(base, start);
+  const data = result.body.data;
+  assert.equal(data.level, 'advanced');
+  assert.equal(data.explanation[0].kind, '풀이 예제');
+  assert.deepEqual(data.additions, [evidence('일식 조건', 3, eclipse)]);
+  assert.deepEqual(data.audit, { status: 'unverified', pages: 1, added: 1 });
+  assert.match(calls[0].payload.messages[0].content, /심화 문제/);
+  assert.deepEqual(await send(base, start), result);
+  assert.equal(calls.length, 2);
+});
+
+test('supplement isolates selected text, verifies each page once and preserves the next lesson', async t => {
+  const { base, calls } = await setup(t, n => ({ body: envelope(n === 1 ? {
+    additions: [evidence('범위 밖', 1, phases), evidence('거짓', 3, '없는 내용'),
+      evidence('일식', 3, eclipse), evidence('반복', 3, eclipse)],
+  } : { ...lesson, explanation: [evidence('위상', 1, phases)] }) }));
+  const req = ids('supplement', { source: 'upload', pages: [3] });
+  req.materialId = (await upload(base, req.sessionId, 'lecture.pdf', astronomyPdf())).body.materialId;
+  for (const pages of [[], [2], [4], [3, 3], [1,2,3,4,5,6,7]]) {
+    assert.equal((await send(base, { ...req, pages })).status, 400);
+  }
+  const result = await send(base, req);
+  assert.deepEqual(result.body.data, { checked: [3], additions: [evidence('일식', 3, eclipse)] });
+  assert.deepEqual(await send(base, req), result);
+  const prompt = calls[0].payload.messages[0].content;
+  assert.ok(prompt.includes(eclipse) && !prompt.includes(phases));
+  const start = { ...req, requestId: randomUUID(), action: 'start', resume: ['위상'], topic: 0 };
+  assert.equal((await send(base, start)).status, 200);
+  assert.equal(calls.length, 2);
+  assert.equal((await send(base, { ...req, requestId: randomUUID() })).status, 409);
+});
+
+test('failed audit leaves the original lesson usable without false coverage', async t => {
+  const { base, calls } = await setup(t, n => n === 1 ? { body: envelope(lesson) } : { status: 503 });
+  const start = ids('start', { source: 'upload' });
+  start.materialId = (await upload(base, start.sessionId, 'lecture.pdf', astronomyPdf())).body.materialId;
+  const result = await send(base, start);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.data.audit.status, 'unavailable');
+  assert.equal(calls.length, 2);
+});
+
+test('overlapping numeric problem is rewritten once and regraded against the displayed replacement', async t => {
+  const replacement = '최소 차수가 3인 노드에서 키가 6개라면 어떤 조치가 필요한가요?';
+  const { base, calls } = await setup(t, n => ({ body: envelope([
+    { ...lesson, question: 't=5에서 키가 9개인데 10개가 되면 어떻게 하나요?' },
+    { ...first, question: '10개로 늘 때 t=5, 최대 9개인 노드의 조치는?' },
+    { question: replacement }, last,
+  ][n - 1]) }));
+  const start = ids('start', { mode: 'exam' });
+  assert.equal((await send(base, start)).body.data.level, 'advanced');
+  const answer = ids('answer', { sessionId: start.sessionId, answer: '틀림', reason: '이유' });
+  const result = await send(base, answer);
+  assert.equal(result.body.data.question, replacement);
+  assert.equal(result.body.data.level, 'basic');
+  assert.deepEqual(await send(base, answer), result);
+  await send(base, ids('recheck', { sessionId: start.sessionId, answer: '답', reason: '근거' }));
+  assert.equal(calls.length, 4);
+  assert.equal(JSON.parse(calls[3].payload.messages[3].content).question, replacement);
+});
+
+test('repeated duplicate stays at first answer and a correct answer advances to advanced', async t => {
+  const { base, calls } = await setup(t, n => ({ body: envelope(n === 1 ? lesson
+    : n < 4 ? { ...first, question: lesson.question } : { ...first, assessment: 'understood' }) }));
+  const start = ids('start');
+  assert.equal((await send(base, start)).body.data.level, 'basic');
+  const input = { sessionId: start.sessionId, answer: '답', reason: '근거' };
+  assert.equal((await send(base, ids('answer', input))).body.code, 'similar');
+  const result = await send(base, ids('answer', input));
+  assert.equal(result.body.data.level, 'advanced');
+  assert.equal(result.body.data.feedback, null);
+  assert.equal(calls[3].payload.messages.length, 3);
+});
+
+test('a worked example cannot give away the same three named nodes in the first problem', async t => {
+  const alternative = '첫 정류장 다음에 새 정류장을 넣으려면 연결을 어떻게 바꾸나요?';
+  const { base, calls } = await setup(t, n => ({ body: envelope(n === 1 ? { ...lesson,
+    explanation: [{ kind: '풀이 예제', text: 'A와 B 사이에 X를 넣습니다.' }],
+    question: 'A → B → C에 X를 넣으면?', alternative } : first) }));
+  const start = ids('start');
+  const result = await send(base, start);
+  assert.equal(result.body.data.question, alternative);
+  assert.equal(result.body.data.alternative, undefined);
+  await send(base, ids('answer', { sessionId: start.sessionId, answer: '답', reason: '근거' }));
+  const actual = JSON.parse(calls[1].payload.messages[1].content);
+  assert.equal(actual.question, alternative);
+  assert.equal(actual.alternative, undefined);
+});
+
+test('local OCR reads a raster-only page and keeps recognized excerpts separate', async () => {
+  const { createCanvas, PDFDocument } = await import('@napi-rs/canvas');
+  const image = createCanvas(1000, 300);
+  const ctx = image.getContext('2d');
+  ctx.fillStyle = 'white';
+  ctx.fillRect(0, 0, 1000, 300);
+  ctx.fillStyle = 'black';
+  ctx.font = 'bold 60px sans-serif';
+  ctx.fillText('SESSION STORAGE', 100, 160);
+  const pdf = new PDFDocument();
+  pdf.beginPage(1000, 300).drawImage(image, 0, 0);
+  pdf.endPage();
+  const bytes = pdf.close();
+  const updates = [];
+  const pages = await extractPdf(bytes, undefined, p => updates.push(p));
+  assert.equal(pages[0].ocrStart, 0);
+  assert.match(pages[0].text, /SESSION/i);
+  assert.deepEqual(updates.at(-1), { done: 1, total: 1 });
+  const doc = rangeDocument({pages}, splitRanges(pages)[0]);
+  const ref = readTurn('ask', JSON.stringify(evidence('설명', 1, pages[0].text)), doc);
+  assert.equal(ref.ocrPage, 1);
+  assert.equal(ref.page, null);
+  assert.ok(ref.quote);
+});
+
+test('mixed page keeps original matches but rejects invented OCR evidence', () => {
+  const doc = { pages: [{page: 2, text: '원문 확인 문구\n인식한 코드 예제', ocrStart: 9}] };
+  const check = quote => readTurn('ask', JSON.stringify(evidence('설명', 2, quote)), doc);
+  assert.equal(check('원문 확인').page, 2);
+  assert.equal(check('인식한 코드').ocrPage, 2);
+  assert.equal(check('없는 텍스트').quote, null);
+});
+
+test('across topics, changing names alone does not justify another overwrite question', async () => {
+  const { chooseFirst } = await import('../server/lesson-quality.js');
+  const turn = { explanation: [], question: '동일한 키로 좌석을 저장하면 어떤 값이 남나요?', alternative: '객체 타입으로 변환해야 하는 이유는?' };
+  chooseFirst(turn, ['같은 이름으로 회원을 저장하고 조회하면 결과는?']);
+  assert.equal(turn.question, '객체 타입으로 변환해야 하는 이유는?');
 });

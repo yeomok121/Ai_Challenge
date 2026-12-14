@@ -38,6 +38,8 @@ export function splitRanges(pages) {
 export function rangeDocument(document, range) {
   return { fileName: document.fileName, pages: range.segments.map(({ index, start, end, part }) => {
     const entry = document.pages[index];
-    return { page: entry.page, ...(part ? { part } : {}), text: entry.text.slice(start, end) };
+    return { page: entry.page, ...(part ? { part } : {}),
+      ...(entry.ocrStart < end ? { ocrStart: Math.max(0, entry.ocrStart - start) } : {}),
+      text: entry.text.slice(start, end) };
   }) };
 }

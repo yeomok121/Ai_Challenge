@@ -3,62 +3,86 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f4f3f9">
+  <meta name="theme-color" content="#f6f7fc">
   <meta name="description" content="놓친 강의를 원문 근거로 따라잡고, 새 사례로 이해를 확인하는 학습 노트예요.">
   <meta property="og:title" content="결석 수업 따라잡기">
   <meta property="og:description" content="놓친 강의를 원문 근거로 따라잡고, 새 사례로 이해를 확인하는 학습 노트예요.">
   <title>결석 수업 따라잡기</title>
   <link rel="icon" href="/notebook.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=pdf-ranges-1">
-  <script type="module" src="/app.js?v=pdf-ranges-1"></script>
+  <link rel="stylesheet" href="/style.css?v=study-notes-2">
+  <script type="module" src="/app.js?v=study-notes-2"></script>
 </head>
 <body>
   <a class="skip" href="#lesson">학습 내용으로 건너뛰기</a>
   <header class="top"><div class="frame top-inner">
-    <div class="brand"><img src="/notebook.svg" width="40" height="40" alt=""><div><strong>따라잡기 노트</strong><span>부천대 AI 에이전트 챌린지</span></div></div>
+    <div class="brand"><img src="/notebook.svg" width="36" height="36" alt=""><div><strong>따라잡기 노트</strong><span>부천대 AI 에이전트 챌린지</span></div></div>
     <span id="connection" class="connection" role="status">연결 확인 중…</span>
   </div></header>
   <main class="frame" id="lesson">
-    <header class="intro"><p class="eyebrow">학습지원 3번 <span aria-hidden="true"></span> AI 튜터</p>
-      <h1>결석 수업 따라잡기</h1>
-      <p>놓친 강의를 핵심부터 읽고, 내 말로 답해 봐요.<br class="wide"> 새 사례로 다시 풀어 보면 어떤 부분을 더 복습할지 알 수 있어요.</p>
+    <header class="intro">
+      <div><h1>결석 수업 따라잡기</h1>
+        <p>놓친 강의를 듣고, 문제를 풀며 이해한 내용을 확인하세요.</p></div>
+      <img src="/study-books.svg" alt="" width="240" height="112">
     </header>
     <div class="workspace">
       <aside class="rail" aria-label="학습 단계">
         <h2>학습 순서</h2>
         <ol id="progress">
-          <li aria-current="step"><span>1</span><div><strong>준비</strong><small>목표와 계획</small></div></li>
-          <li><span>2</span><div><strong>핵심 설명</strong><small>원문 근거와 듣기</small></div></li>
-          <li><span>3</span><div><strong>첫 답변</strong><small>답과 이유 쓰기</small></div></li>
-          <li><span>4</span><div><strong>재확인</strong><small>피드백과 새 사례</small></div></li>
-          <li><span>5</span><div><strong>결과</strong><small>두 답변 비교</small></div></li>
+          <li><button type="button" aria-controls="stage" disabled aria-current="step"><span>1</span><span><strong>준비</strong><small>목표와 계획</small></span></button></li>
+          <li><button type="button" aria-controls="stage" disabled><span>2</span><span><strong>핵심 설명</strong><small>원문 근거와 듣기</small></span></button></li>
+          <li><button type="button" aria-controls="stage" disabled><span>3</span><span><strong>첫 답변</strong><small>답과 이유 쓰기</small></span></button></li>
+          <li><button type="button" aria-controls="stage" disabled><span>4</span><span><strong>재확인</strong><small>피드백과 새 사례</small></span></button></li>
+          <li><button type="button" aria-controls="stage" disabled><span>5</span><span><strong>결과</strong><small>두 답변 비교</small></span></button></li>
         </ol>
       </aside>
       <div>
         <div class="notice" id="notice" hidden><strong>팩트챗 연결이 필요해요</strong><p>PDF를 미리 올릴 수 있지만 연결 전에는 학습을 시작할 수 없어요.</p><button id="check" type="button" class="quiet">연결 상태 다시 확인</button></div>
         <article id="stage" class="sheet" aria-labelledby="stage-title">
-          <p class="eyebrow">01 / 05</p><h2 id="stage-title" tabindex="-1">수업 따라잡기 시작</h2>
-          <p>놓친 주차의 강의 PDF를 올리거나 스튜디오 예시 자료를 골라요.</p>
+          <p class="eyebrow">01 / 05</p><h2 id="stage-title" tabindex="-1">학습 준비</h2>
           <div class="lesson-ticket pdf-picker">
-            <label for="pdf-file"><strong>강의 PDF 올리기</strong></label>
-            <small id="pdf-limits">텍스트 PDF 한 개 · 최대 50MB, 100쪽, 추출 글자 200,000자</small>
-            <div class="pdf-select">
+            <div class="drop-zone">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 16V3m-5 5 5-5 5 5M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/>
+              </svg>
+              <div><label for="pdf-file"><strong>강의 PDF 올리기</strong></label>
+                <small id="pdf-limits">PDF 1개 · 최대 50MB, 100쪽, 20만 자</small></div>
+              <span class="pick-label" aria-hidden="true">파일 선택</span>
               <input id="pdf-file" name="lecture-pdf" type="file" accept=".pdf,application/pdf" aria-describedby="pdf-limits pdf-privacy">
-              <span aria-hidden="true">PDF 파일 선택</span>
             </div>
-            <small id="pdf-privacy">다른 파일을 고르면 교체돼요. 학습을 시작하면 선택한 구간의 텍스트만 팩트챗 튜터에 전달돼요.</small>
+            <small id="pdf-privacy">같은 PDF를 선택하면 저장한 학습 기록을 볼 수 있어요.</small>
+            <label class="ocr-choice"><input type="checkbox" id="local-ocr"> 로컬 OCR로 이미지 속 글자 읽기</label>
+            <small>80자 미만인 쪽을 이 앱의 서버에서 한글·영어로 인식해요. 수 분 걸릴 수 있어요. 학습 시 인식한 글자도 팩트챗에 보내요. OCR 진도는 별도로 저장해요.</small>
             <p id="pdf-status" class="pdf-status" role="status"></p>
             <div id="pdf-ranges"></div>
             <progress id="pdf-progress" aria-label="PDF 업로드 진행률" hidden></progress>
             <button id="pdf-clear" class="quiet" type="button" hidden>선택 취소</button>
           </div>
+          <div class="settings-grid">
+          <div class="field range-field">
+            <label for="study-mode">학습 방식</label>
+            <select id="study-mode">
+              <option value="learn">수업 따라잡기 · 기초부터 예제까지</option>
+              <option value="exam">시험 대비 · 핵심 조건과 응용 문제</option>
+              <option value="listen">듣기 학습 · 말로 풀어 듣는 설명</option>
+            </select>
+          </div>
+          <div class="field range-field">
+            <label for="difficulty">첫 문제 난이도</label>
+            <select id="difficulty">
+              <option value="auto">자동 · 학습 방식과 이전 결과에 맞추기</option>
+              <option value="basic">기본 · 한 가지 조건 적용</option>
+              <option value="advanced">심화 · 여러 조건을 비교하고 판단</option>
+            </select>
+          </div>
+          </div>
           <div class="actions start-actions">
             <button id="start" class="primary" type="button" disabled>올린 PDF로 학습 시작</button>
             <button id="start-sample" class="secondary" type="button" disabled>예시 자료로 시작</button>
           </div>
+          <p class="privacy">학습을 시작하면 선택한 구간의 텍스트가 팩트챗에 전달돼요.</p>
         </article>
         <p id="feedback" class="feedback" role="status"></p>
-        <p class="fine">AI가 답해요. 중요한 설명은 강의자료 원문에서 다시 확인해 주세요.</p>
+        <p class="fine">AI가 설명한 내용은 강의자료 원문과 함께 확인하세요.</p>
       </div>
     </div>
   </main>

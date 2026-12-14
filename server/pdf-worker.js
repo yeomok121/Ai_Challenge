@@ -1,8 +1,8 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { getDocumentProxy, getResolvedPDFJS } from 'unpdf';
 
-async function extract({ bytes, maxPages, maxChars }) {
-  const document = await getDocumentProxy(bytes, { stopAtErrors: true, verbosity: 0, isEvalSupported: false, useWasm: false });
+async function extract({ bytes, maxPages, maxChars, ocr }) {
+  const document = await getDocumentProxy(ocr ? bytes.slice() : bytes, { stopAtErrors: true, verbosity: 0, isEvalSupported: false, useWasm: false });
   try {
     if (document.numPages > maxPages) return { error: 'pdf_pages' };
     const pages = [];
@@ -20,7 +20,17 @@ async function extract({ bytes, maxPages, maxChars }) {
       pages.push({ page: number, text });
       page.cleanup();
     }
-    if (!pages.some(page => /[\p{L}\p{N}]/u.test(page.text))) {
+    if (ocr) {
+      const targets = pages.filter(p => p.text.length < 80);
+      const progress = done => parentPort.postMessage({ progress: { done, total: targets.length } });
+      progress(0);
+      try {
+        const { recognize } = await import('./local-ocr.js');
+        const error = await recognize(bytes, targets, progress, maxChars - total);
+        if (error) return { error };
+      } catch { return { error: 'pdf_ocr' }; }
+      if (!pages.some(p => /[\p{L}\p{N}]/u.test(p.text))) return { error: 'pdf_ocr_empty' };
+    } else if (!pages.some(page => /[\p{L}\p{N}]/u.test(page.text))) {
       const { OPS } = await getResolvedPDFJS();
       const marks = new Set(Object.entries(OPS).filter(([name]) => /^(?:paint.*Image|constructPath)/.test(name)).map(([, id]) => id));
       for (const { page: number } of pages) {

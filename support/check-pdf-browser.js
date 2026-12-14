@@ -12,19 +12,38 @@ catch { playwright = require('/usr/local/lib/node_modules/playwright'); }
 const { chromium } = playwright;
 const fixtureName = '2026_Mobile 실습 과제유형 (1).pdf';
 const file = (name = fixtureName, buffer = astronomyPdf()) => ({ name, mimeType: 'application/pdf', buffer });
-const upstreamCalls = [];
+const upstreamCalls = [], auditCalls = [];
 const mock = createServer(async (req, res) => {
   let raw = '';
   for await (const chunk of req) raw += chunk;
   const payload = JSON.parse(raw);
+  if (payload.messages[0].content.startsWith('강의 범위 보완')) {
+    const additions = [{ text: '새로 확인한 궤도 설명', page: 4, quote: 'Orbital motion' }];
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({ additions }) } }],
+    }));
+    return;
+  }
+  if (payload.messages[0].content.startsWith('강의 누락 검토')) {
+    auditCalls.push(payload);
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({ additions: [] }) } }],
+    }));
+    return;
+  }
   upstreamCalls.push(payload);
   const mode = payload.messages.length;
   const verified = !payload.messages.at(-1).content.includes('미검증');
   const isFinalRange = payload.messages[0].content.includes('"page":100');
-  const content = JSON.stringify(mode === 1 ? { available: true, goals: ['달의 위상을 설명할 수 있다.'], plan: ['천문학 개념을 읽는다.'],
-    explanation: [{ text: '달의 밝은 부분이 보이는 모양이 달라져요. 지구에서 달을 관찰해요. PDF의 그림을 보세요.', page: 2, quote: phases }], additions: [], question: '달의 위상은 왜 바뀌나요?' } :
+  const repeat = payload.messages[0].content.includes('"recentQuestions":["');
+  const question = payload.messages.at(-1).content.includes('학생 질문(JSON)');
+  const content = JSON.stringify(question ? { text: '달의 위상을 쉽게 설명해요.', page: 2, quote: phases }
+    : mode === 5 && payload.messages.at(-1).content.includes('정답확인')
+      ? { assessment: 'understood', feedback: { text: '조건을 올바르게 설명했어요.', page: 3, quote: eclipse }, comparison: '이해했어요.' }
+    : mode === 1 ? { available: true, concepts: ['달의 위상', '일식'], goals: ['달의 위상을 설명할 수 있다.'], plan: ['천문학 개념을 읽는다.'],
+    explanation: [{ text: '달의 밝은 부분이 보이는 모양이 달라져요. 지구에서 달을 관찰해요. PDF의 그림을 보세요.', page: 2, quote: phases }], additions: [], question: '달의 위상은 왜 바뀌나요?', alternative: payload.messages[0].content.includes('태양을 가리는 천체') ? '궤도 기울기가 일식 발생 빈도에 미치는 영향을 서술하세요.' : '태양을 가리는 천체의 위치를 설명하세요.' } :
     mode === 3 ? { assessment: 'review', errorType: '개념 혼동', feedback: { text: '위상의 원인을 다시 생각해 보세요.', page: 2,
-      quote: verified ? phases : 'Not on page two' }, question: '언제 일식이 일어날까요?' } :
+      quote: verified ? phases : 'Not on page two' }, question: repeat ? '관찰자의 위치에 따라 어떤 차이가 생기나요?' : '언제 일식이 일어날까요?' } :
     { assessment: 'review', feedback: { text: '일식의 정렬 조건을 다시 확인해 보세요.', page: isFinalRange ? 100 : 3,
       quote: verified ? eclipse : 'Not on page three' }, comparison: '두 답변 모두 복습이 필요해요.' });
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content } }] }));
@@ -285,7 +304,7 @@ try {
     assert.equal(Object.hasOwn(starts[0], 'materialId'), false);
   });
 
-  await scenario('non-JSON 502 after completed work shows a distinct error and replays without a second model call', countBefore(async (page, uploads, starts, before) => {
+  await scenario('non-JSON 502 after completion automatically retrieves the result without a second model call', countBefore(async (page, uploads, starts, before) => {
     await page.route('**/api/tutor', async route => {
       const original = await route.fetch();
       assert.equal(original.status(), 200);
@@ -293,13 +312,9 @@ try {
     }, { times: 1 });
     const button = page.getByRole('button', { name: '예시 자료로 시작' });
     await button.click();
-    await page.getByText(/정상 응답을 받지 못했어요\(502\)/).waitFor();
-    assert.equal(upstreamCalls.length, before + 1);
-    await button.click();
     await goal(page);
     assert.equal(uploads.length, 0);
-    assert.equal(starts.length, 2);
-    assert.deepEqual(starts[1], starts[0]);
+    assert.equal(starts.length, 1);
     assert.equal(upstreamCalls.length, before + 1);
   }));
 
@@ -318,7 +333,7 @@ try {
       await page.getByRole('button', { name: submit }).click();
     }
     await page.getByRole('heading', { name: '학습 결과' }).waitFor();
-    assert.equal(await page.getByText('복습이 필요해요', { exact: true }).count(), 2);
+    assert.equal(await page.locator('.compare').getByText('복습이 필요해요', { exact: true }).count(), 2);
   }
   const sourceButton = page => page.getByRole('button', { name: /^다시 볼 원문/ });
   async function openCheckedPage(page, number, color) {
@@ -356,6 +371,7 @@ try {
     assert.equal(await sourceButton(page).count(), 0);
   }));
 
+  origin = await freshApp(); // Include the extra source audits in the per-minute budget.
   await scenario('unverified recheck falls back to labeled first error evidence and actual page 2', async page => {
     await reachResults(page, { last: '미검증' });
     await page.getByText('첫 오답 분석에서 확인한 근거', { exact: true }).waitFor();
@@ -366,7 +382,7 @@ try {
   await scenario('unverified feedback never falls back to another page in the lesson', async page => {
     await reachResults(page, { first: '미검증', last: '미검증' });
     assert.equal(await sourceButton(page).count(), 0);
-    assert.ok(await page.getByText('근거 확인 필요', { exact: true }).isVisible());
+    assert.ok(await page.getByText('근거 확인 필요', { exact: true }).filter({ visible: true }).isVisible());
   });
 
   await scenario('failed local PDF renderer keeps the verified excerpt and keyboard return', async page => {
@@ -438,7 +454,7 @@ try {
     await dialog.getByRole('button', { name: '닫기' }).click();
     assert.equal(upstreamCalls.length, before + 3);
     const menu = page.getByLabel('이어서 학습할 구간');
-    assert.equal(await menu.getByRole('option', { name: '구간 2 · 100쪽 (학습 완료)' }).isDisabled(), true);
+    assert.equal(await menu.getByRole('option', { name: '구간 2 · 100쪽 (이어서 복습)' }).isEnabled(), true);
     await menu.selectOption({ label: '구간 1 · 1–99쪽' });
     await page.getByRole('button', { name: '선택한 구간 이어서 학습' }).click();
     await goal(page);
@@ -450,6 +466,335 @@ try {
     assert.deepEqual(chunks, [0, 8_000_000]);
     assert.equal(uploads.length, 0);
   }));
+  origin = await freshApp();
+  await scenario('a proxy failure before receipt retries once with the same id', countBefore(async (page, uploads, starts, before) => {
+    await page.route('**/api/tutor', route => route.fulfill({ status: 502, contentType: 'text/html', body: 'proxy error' }), { times: 1 });
+    await page.getByRole('button', { name: '예시 자료로 시작' }).click();
+    await goal(page);
+    assert.equal(starts.length, 2);
+    assert.deepEqual(starts[0], starts[1]);
+    assert.equal(upstreamCalls.length, before + 1);
+  }));
+  await scenario('exam, clarification, notebook and adaptive retry preserve the section', async (page, uploads, starts) => {
+    await page.getByLabel('학습 방식').selectOption('exam');
+    await input(page).setInputFiles(file());
+    await done(page);
+    await start(page).click();
+    await goal(page);
+    assert.match(upstreamCalls.at(-1).messages[0].content, /시험 대비/);
+    await page.getByRole('button', { name: '핵심 설명 보기' }).click();
+    await page.getByText('설명에 대해 질문하기').click();
+    await page.getByRole('button', { name: '더 쉽게' }).click();
+    await page.getByRole('button', { name: '질문하기', exact: true }).click();
+    await page.getByText('달의 위상을 쉽게 설명해요.').waitFor();
+    await page.getByRole('button', { name: '첫 확인 문제 풀기' }).click();
+    for (const name of ['첫 답변 제출', '재확인 답변 제출']) {
+      await page.getByLabel('답', { exact: true }).fill('답안');
+      await page.getByLabel('이유', { exact: true }).fill('이유입니다');
+      await page.getByRole('button', { name }).click();
+    }
+    await page.getByText(/학습 기록 1회/).click();
+    await page.locator('.notes > details > summary').click();
+    assert.equal(await page.locator('.notes .attempt h4').count(), 2);
+    await page.getByRole('button', { name: '달의 위상 · 약점 보완' }).click();
+    await goal(page);
+    assert.equal(uploads.length, 1);
+    assert.deepEqual(starts.map(s => s.action), ['start', 'ask', 'answer', 'recheck', 'practice']);
+    assert.match(upstreamCalls.at(-1).messages[0].content, /이전 오류/);
+    assert.equal(upstreamCalls.at(-2).messages.length, 5);
+  });
+  await scenario('listen mode and two concepts require two successful checks', async page => {
+    await page.getByLabel('학습 방식').selectOption('listen');
+    await page.getByRole('button', { name: '예시 자료로 시작' }).click();
+    for (const n of [1, 2]) {
+      await goal(page);
+      assert.match(upstreamCalls.at(-1).messages[0].content, /구어체/);
+      if (n === 2) assert.match(upstreamCalls.at(-1).messages[0].content, /"topic":"일식"/);
+      await page.getByRole('button', { name: '핵심 설명 보기' }).click();
+      assert.ok(await page.locator('#stage .listen-player + .block').count());
+      await page.getByRole('button', { name: '첫 확인 문제 풀기' }).click();
+      for (const name of ['첫 답변 제출', '재확인 답변 제출']) {
+        await page.getByLabel('답', { exact: true }).fill('정답확인');
+        await page.getByLabel('이유', { exact: true }).fill('사례의 조건');
+        await page.getByRole('button', { name }).click();
+      }
+      await page.getByText(`개념별 진도 · ${n}/2 이해 확인`).waitFor();
+      if (n === 1) await page.getByRole('button', { name: '일식 · 이 개념 학습' }).click();
+    }
+    await page.getByText(/학습 기록 2회/).click();
+    await page.getByLabel('틀리거나 확인이 필요한 문제만 보기').check();
+    assert.equal(await page.locator('.notes .attempt:not([hidden])').count(), 2);
+  });
+  origin = await freshApp();
+  await scenario('tablet coverage, targeted prompt, report and PDF-bound resume', async (page, uploads, starts) => {
+    page.setDefaultTimeout(4000);
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.getByLabel('첫 문제 난이도').selectOption('advanced');
+    const pdf = file(fixtureName, markedAstronomyPdf());
+    const press = name => page.getByRole('button', { name, exact: true }).click();
+    await input(page).setInputFiles(pdf);
+    await done(page);
+    await start(page).click();
+    await goal(page);
+    assert.ok(auditCalls.length);
+    await press('핵심 설명 보기');
+    await page.getByText(/인용이 없던 페이지 1개를 다시 검토/).waitFor();
+    await page.getByText(/강의 범위 · 현재 구간 1.3쪽/).click();
+    await page.getByRole('button', { name: '보완 질문' }).first().click();
+    assert.match(await page.locator('#ask-text').inputValue(), /쪽에서 앞선 설명/);
+    await press('첫 확인 문제 풀기');
+    for (const name of ['첫 답변 제출', '재확인 답변 제출']) {
+      await page.getByLabel('답', { exact: true }).fill('정답확인');
+      await page.getByLabel('이유', { exact: true }).fill('사례의 조건');
+      await press(name);
+    }
+    await page.getByText(/개념 1개 중 1개/).waitFor();
+    assert.equal(starts[0].difficulty, 'advanced');
+    for (const width of [768, 1024, 390]) {
+      await page.setViewportSize({ width, height: 820 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await press('이 기기에 진도 저장');
+    await page.getByText(/진도를 저장했어요/).waitFor();
+    await press('새 학습 시작');
+    await page.reload();
+    await input(page).setInputFiles(file(fixtureName, paddingPdf(pdf.buffer, 20000)));
+    await done(page);
+    assert.equal(await page.locator('#resume-progress').count(), 0);
+    await input(page).setInputFiles(file('renamed.pdf', pdf.buffer));
+    await done(page, 'renamed.pdf');
+    const history = page.locator('.notes');
+    const openHistory = async count => {
+      await history.locator(':scope > summary').click();
+      assert.equal(await history.locator(':scope > details').count(), count);
+      await history.locator(':scope > details > summary').first().click();
+      assert.equal(await history.locator('.attempt:visible').count(), 2);
+      assert.match(await history.innerText(), /내 답 · 정답확인/);
+      assert.match(await history.innerText(), /이유 · 사례의 조건/);
+      assert.match(await history.innerText(), /개념 혼동/);
+      assert.match(await history.innerText(), /위상의 원인을 다시 생각해 보세요/);
+      assert.match(await history.innerText(), /조건을 올바르게 설명했어요/);
+      assert.equal(await history.locator('.comparison-note:visible').count(), 1);
+      const excerpt = history.locator('.excerpt:visible');
+      assert.equal(await excerpt.count(), 2);
+      for (const [index, quote] of [phases, eclipse].entries()) {
+        const item = excerpt.nth(index);
+        await item.locator('summary').click();
+        assert.equal(await item.locator('blockquote').innerText(), quote);
+      }
+      assert.equal(await history.getByRole('button', { name: '원문 3쪽 열기' }).count(), 1);
+      assert.equal(await history.getByRole('button', { name: '원문 2쪽 열기' }).count(), 1);
+    };
+    await openHistory(1);
+    const requestCount = starts.length;
+    await press('원문 2쪽 열기');
+    await page.getByRole('img', { name: '올린 PDF의 2쪽 원문' }).waitFor();
+    await press('닫기');
+    assert.equal(starts.length, requestCount);
+    await press('저장한 진도 이어하기');
+    await goal(page);
+    assert.equal(starts.at(-1).topic, 1);
+    assert.match(upstreamCalls.at(-1).messages[0].content, /"topic":"일식"/);
+    await page.getByText('개념별 진도 · 1/2 이해 확인').waitFor();
+    assert.doesNotMatch(JSON.stringify(starts.at(-1)), /정답확인|사례의 조건|위상의 원인/);
+    await openHistory(1);
+    await history.getByRole('checkbox').check();
+    assert.equal(await history.locator('.attempt:visible').count(), 1);
+    assert.equal(await history.locator('.comparison-note:visible').count(), 0);
+    await press('핵심 설명 보기');
+    await press('첫 확인 문제 풀기');
+    for (const name of ['첫 답변 제출', '재확인 답변 제출']) {
+      await page.getByLabel('답', { exact: true }).fill('두 번째 학습 정답확인');
+      await page.getByLabel('이유', { exact: true }).fill('두 번째 이유');
+      await press(name);
+    }
+    await openHistory(2);
+    await press('이 기기에 진도 저장');
+    await page.getByText(/진도를 저장했어요/).waitFor();
+    await press('새 학습 시작');
+    await page.reload();
+    await input(page).setInputFiles(pdf);
+    await done(page);
+    await openHistory(2);
+    await history.locator(':scope > details > summary').last().click();
+    assert.match(await history.innerText(), /두 번째 학습 정답확인/);
+    await press('저장 진도 삭제');
+    assert.equal(await history.count(), 0);
+    await page.reload();
+    await input(page).setInputFiles(pdf);
+    await done(page);
+    assert.equal(await page.locator('#resume-progress').count(), 0);
+  });
+  origin = await freshApp();
+  await scenario('supplement and completed report survive reload without automatic tutor calls', async (page, uploads, starts) => {
+    page.setDefaultTimeout(5000);
+    const pdf = file(fixtureName, makePdf([[], [phases], [eclipse], ['Orbital motion and lunar cycles.']]));
+    const press = name => page.getByRole('button', { name, exact: true }).click();
+    const load = async () => {
+      await input(page).setInputFiles(pdf);
+      await done(page, fixtureName, 4);
+    };
+    await load();
+    await start(page).click();
+    for (let i = 0; i < 2; i++) {
+      await goal(page);
+      await press('핵심 설명 보기');
+      await press('첫 확인 문제 풀기');
+      for (const name of ['첫 답변 제출', '재확인 답변 제출']) {
+        await page.getByLabel('답', { exact: true }).fill('정답확인');
+        await page.getByLabel('이유', { exact: true }).fill('사례의 조건');
+        await press(name);
+      }
+      if (!i) await press('일식 · 이 개념 학습');
+    }
+    await page.getByText('학습 완료 · 종합 리포트').waitFor();
+    await press('보완 설명 받기');
+    await page.getByText(/새로 확인한 궤도 설명/).waitFor();
+    assert.deepEqual(starts.at(-1).pages, [4]);
+    await page.getByText(/현재 구간 3.4쪽 근거 확인/).waitFor();
+    await press('이 기기에 진도 저장');
+    await page.getByText(/진도를 저장했어요/).waitFor();
+    await press('새 학습 시작');
+    await page.reload();
+    await load();
+    const count = starts.length;
+    await press('저장한 진도 이어하기');
+    await page.getByText('학습 완료 · 종합 리포트').waitFor();
+    await page.getByText('보완 설명과 원문 보기').click();
+    await page.locator('#supplements .excerpt summary').click();
+    assert.equal(await page.locator('#supplements blockquote').innerText(), 'Orbital motion');
+    assert.equal(starts.length, count);
+    await press('일식 · 다시 풀기');
+    await goal(page);
+    assert.equal(starts.at(-1).topic, 1);
+    assert.deepEqual(starts.at(-1).pages, [2, 3, 4]);
+  });
+  origin = await freshApp();
+  await scenario('OCR progress is separate from ordinary progress for the same PDF', async page => {
+    page.setDefaultTimeout(15000);
+    const pdf = file(fixtureName, markedAstronomyPdf());
+    const ocr = page.locator('#local-ocr');
+    await ocr.check();
+    await input(page).setInputFiles(pdf);
+    await done(page);
+    await page.getByText(/OCR 처리/).waitFor();
+    await start(page).click();
+    await goal(page);
+    await page.locator('#progress button').nth(2).click();
+    for (const name of ['첫 답변 제출', '재확인 답변 제출']) {
+      await page.getByLabel('답', { exact: true }).fill('정답확인');
+      await page.getByLabel('이유', { exact: true }).fill('조건');
+      await page.getByRole('button', { name }).click();
+    }
+    await page.getByText('이 기기에 진도 저장').click();
+    await page.getByText(/진도를 저장했어요/).waitFor();
+    await page.locator('#reset-lesson').click();
+    await page.reload();
+    await input(page).setInputFiles(pdf);
+    await done(page);
+    assert.equal(await page.locator('#resume-progress').count(), 0);
+    await ocr.check();
+    await page.locator('#resume-progress').waitFor();
+    assert.equal(await page.locator('.notes .attempt').count(), 2);
+  });
+  origin = await freshApp();
+  await scenario('batch review covers only pending pages and supports stopping after the current request', async (page, uploads, starts) => {
+    page.setDefaultTimeout(7000);
+    const pdf = makePdf([[], [phases], [eclipse], ['Orbital motion'], ...Array.from({length: 12}, (_, i) => ['Astronomy notes ' + i])]);
+    await input(page).setInputFiles(file(fixtureName, pdf));
+    await done(page, fixtureName, 16);
+    await page.locator('.ocr-info').waitFor();
+    await start(page).click();
+    await goal(page);
+    await page.locator('#progress button').nth(2).click();
+    for (const name of ['첫 답변 제출', '재확인 답변 제출']) {
+      await page.getByLabel('답', { exact: true }).fill('정답확인');
+      await page.getByLabel('이유', { exact: true }).fill('조건');
+      await page.getByRole('button', { name }).click();
+    }
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/tutor', async route => { await gate; await route.continue(); }, { times: 1 });
+    await page.getByRole('button', {name:/13쪽 일괄 보완/}).click();
+    await page.getByText('다음 묶음부터 중지').click();
+    release();
+    await page.getByText(/보완 중지 · 6.13쪽/).waitFor();
+    await page.getByRole('button', {name:/7쪽 일괄 보완/}).click();
+    await page.getByText(/일괄 보완 완료 · 7.7쪽/).waitFor();
+    assert.deepEqual(starts.filter(s=>s.action === 'supplement').flatMap(s=>s.pages), Array.from({length:13},(_,i)=>i+4));
+  });
+  origin = await freshApp();
+  await scenario('step navigation preserves drafts, locks submissions and never resends requests', async (page, uploads, starts) => {
+    page.setDefaultTimeout(4500);
+    const step = n => page.locator('#progress button').nth(n - 1);
+    const answer = page.getByLabel('답', { exact: true });
+    const reason = page.getByLabel('이유', { exact: true });
+    const press = name => page.getByRole('button', { name, exact: true }).click();
+    assert.equal(await step(2).isEnabled(), false);
+    await input(page).setInputFiles(file());
+    await done(page);
+    await start(page).click();
+    await goal(page);
+    await step(2).click();
+    await page.getByText('설명에 대해 질문하기').click();
+    await page.getByLabel('설명에서 궁금한 점').fill('순서가 궁금해요');
+    await press('질문하기');
+    await page.getByText('달의 위상을 쉽게 설명해요.').waitFor();
+    await step(3).click();
+    await answer.fill('첫 초안');
+    await reason.fill('첫 이유');
+    assert.equal(await step(4).isEnabled(), false);
+    await step(1).click();
+    await step(2).press('Enter');
+    await page.getByText('달의 위상을 쉽게 설명해요.').waitFor();
+    await step(3).click();
+    assert.equal(await page.locator('.listen-player').count(), 0);
+    assert.equal(await answer.inputValue(), '첫 초안');
+    assert.equal(await reason.inputValue(), '첫 이유');
+    await press('첫 답변 제출');
+    await page.getByText('새 사례 문제', { exact: true }).waitFor();
+    await answer.fill('재확인 초안');
+    await reason.fill('다른 이유');
+    assert.equal(await step(5).isEnabled(), false);
+    await step(3).click();
+    assert.equal(await page.locator('textarea').count(), 0);
+    await page.getByText('첫 초안', { exact: true }).waitFor();
+    await step(2).click();
+    await page.getByText('달의 위상을 쉽게 설명해요.').waitFor();
+    assert.equal(await page.locator('#ask-text').count(), 0);
+    await step(4).click();
+    assert.equal(await answer.inputValue(), '재확인 초안');
+    assert.equal(await reason.inputValue(), '다른 이유');
+    await answer.fill('정답확인');
+    await press('재확인 답변 제출');
+    await page.getByText('수업 복구 리포트').waitFor();
+    const notes = page.locator('.notes');
+    const filter = page.getByLabel('틀리거나 확인이 필요한 문제만 보기');
+    await notes.locator(':scope > summary').click();
+    await notes.locator(':scope > details > summary').click();
+    assert.equal(await notes.locator('.attempt:visible').count(), 2);
+    await filter.check();
+    await step(4).click();
+    await press('결과 보기');
+    assert.ok(await filter.isChecked());
+    assert.equal(await notes.locator('.attempt:visible').count(), 1);
+    await step(1).click();
+    await step(5).click();
+    assert.ok(await filter.isChecked());
+    assert.ok(await notes.locator('.attempt:not(.answered)').isVisible());
+    assert.equal(await notes.locator('.answered').isVisible(), false);
+    await filter.uncheck();
+    await step(2).click();
+    await step(5).click();
+    assert.equal(await filter.isChecked(), false);
+    assert.equal(await notes.locator('.attempt:visible').count(), 2);
+    await page.getByText(/학습 기록 1회/).waitFor();
+    assert.equal(await step(5).getAttribute('aria-current'), 'step');
+    assert.deepEqual(starts.map(s => s.action), ['start','ask','answer','recheck']);
+    assert.equal(uploads.length, 1);
+    await press('새 학습 시작');
+    assert.equal(await step(5).isEnabled(), false);
+  });
   await scenario('non-JSON proxy 413 is distinct from the 50MB file limit and an upload can retry', async (page, _uploads, starts) => {
     const name = '크기 확인.pdf';
     await page.route('**/api/pdf/chunk', route => route.fulfill({ status: 413, contentType: 'text/html', body: 'Proxy limit fixture' }), { times: 1 });

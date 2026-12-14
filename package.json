@@ -13,9 +13,16 @@
     "test:browser": "node support/check-pdf-browser.js"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/kor": "1.0.0",
     "express": "^5.1.0",
     "onnxruntime-web": "1.23.2",
     "pdfjs-dist": "6.5.438",
+    "tesseract.js": "7.0.0",
     "unpdf": "^2.2.3"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
   }
 }
